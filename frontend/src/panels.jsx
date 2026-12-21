@@ -1,31 +1,51 @@
 import { useEffect, useState } from "react";
 import { api } from "./useAurora";
+import { Dropdown } from "./dropdown";
 
 const OFFLINE = "Could not reach Aurora backend";
 
 /* ---------- memory ---------- */
 export function Memory({ onError }) {
   const [items, setItems] = useState(null);
+  const [cats, setCats] = useState([]);
   const [text, setText] = useState("");
+  const [cat, setCat] = useState("general");
+  const [show, setShow] = useState("all"); // category filter
   const load = () => api.get("/memory").then(setItems).catch(() => onError(OFFLINE));
-  useEffect(() => { load(); }, []);
+  useEffect(() => { load(); api.get("/memory/categories").then(setCats).catch(() => {}); }, []);
   const add = async () => {
     if (!text.trim()) return;
-    await api.post("/memory", { text }).catch(() => onError(OFFLINE));
+    await api.post("/memory", { text, category: cat }).catch(() => onError(OFFLINE));
     setText(""); load();
   };
+  const edit = async (m, change) => {
+    setItems((xs) => xs.map((x) => (x.id === m.id ? { ...x, ...change } : x)));
+    await api.patch(`/memory/${m.id}`, change).catch(() => { onError("Could not save the memory"); load(); });
+  };
+  const count = (c) => items?.filter((m) => m.category === c).length || 0;
+  const shown = items?.filter((m) => show === "all" || m.category === show) || [];
   return (
     <div className="sec">
-      <p className="hint">Facts Aurora should remember about you. They are added to every conversation. Aurora also saves things when you ask her to remember them.</p>
+      <p className="hint">Facts Aurora remembers, by category. They are added to every conversation, grouped. Aurora also saves things when you ask her to remember them, and picks the category herself.</p>
       <div className="row">
-        <input value={text} placeholder="For example: I use Fish shell and prefer short answers"
+        <input value={text} placeholder="For example: I prefer short answers"
           onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === "Enter" && add()} />
+        <div className="mem-cat"><Dropdown value={cat} onChange={setCat} options={cats} /></div>
         <button className="btn primary" onClick={add} disabled={!text.trim()}>Remember</button>
       </div>
-      {items?.length === 0 && <div className="empty">Nothing remembered yet.</div>}
-      {items?.map((m) => (
-        <div key={m.id} className="item">
-          <span>{m.text}</span>
+      <div className="mem-filter">
+        {[{ value: "all", label: "All" }, ...cats].map((c) => (
+          <button key={c.value} className={`btn ${show === c.value ? "on" : ""}`} onClick={() => setShow(c.value)}>
+            {c.label} {c.value === "all" ? items?.length || 0 : count(c.value)}
+          </button>
+        ))}
+      </div>
+      {items && shown.length === 0 && <div className="empty">Nothing here yet.</div>}
+      {shown.map((m) => (
+        <div key={m.id} className="item mem">
+          <input className="mem-text" defaultValue={m.text} title="Edit, then click elsewhere to save"
+            onBlur={(e) => { const v = e.target.value.trim(); if (v && v !== m.text) edit(m, { text: v }); }} />
+          <div className="mem-cat"><Dropdown value={m.category} onChange={(v) => edit(m, { category: v })} options={cats} /></div>
           <button className="btn" onClick={async () => { await api.del(`/memory/${m.id}`); load(); }}>Forget</button>
         </div>
       ))}
@@ -44,11 +64,13 @@ export function Skills({ onError }) {
     .then((d) => { setItems(d); setSaved(true); }).catch(() => onError("Could not save skills"));
   return (
     <div className="sec">
-      <p className="hint">Reusable procedures Aurora sees in every conversation. You can edit them here, and Aurora can learn a missing skill when that option is enabled in Settings.</p>
+      <p className="hint">Reusable procedures. Aurora always sees the name and the “when to use it” line; the instructions load only when it uses the skill. You can edit them here, and Aurora can learn a missing skill when that option is enabled in Settings.</p>
       {items.map((i) => (
         <div key={i.id} className="card">
           <input placeholder="Skill name" value={i.title} onChange={(e) => upd(i.id, "title", e.target.value)} />
-          <textarea rows={2} placeholder="What it does and when to use it" value={i.description}
+          <input placeholder="When to use it (one line, always shown to Aurora)" value={i.when ?? ""}
+            onChange={(e) => upd(i.id, "when", e.target.value)} />
+          <textarea rows={4} placeholder="Instructions (only loaded when Aurora uses the skill)" value={i.description}
             onChange={(e) => upd(i.id, "description", e.target.value)} />
           <div className="row end"><button className="btn" onClick={() => { setItems(items.filter((x) => x.id !== i.id)); setSaved(false); }}>Remove</button></div>
         </div>

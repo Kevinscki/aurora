@@ -1,58 +1,84 @@
 # Aurora
 
-Aurora is a local desktop AI assistant with a React/Electron interface and a
-FastAPI backend. It can connect to a local or hosted language model, speak
-responses with Piper, transcribe microphone input with sherpa-onnx, and run
-approved tools or scripts.
+A local desktop AI assistant for Linux: React/Electron interface, FastAPI backend, and any
+OpenAI-compatible or Ollama language model. Optional local voice (Piper, sherpa-onnx), camera
+vision, and MCP tools.
 
-## Start Aurora
+Nothing is preconfigured: no model, no API key, no voice, no tools. Short design notes are in
+[`docs/`](docs/README.md).
 
-Install the JavaScript dependencies in both application directories, then
-start Electron:
+> **Read this first.** Aurora runs the model's Bash, Python and tool calls **automatically** by
+> default; only commands matching a list of risky patterns wait for your approval. That list cannot
+> catch everything. To approve every run yourself, switch off the bolt button. The backend on
+> `127.0.0.1:8765` has no authentication, so do not expose it to a network.
+
+## Prerequisites
+
+| Need | Version / detail | Does `install.sh` handle it? |
+| --- | --- | --- |
+| Linux with a graphical desktop | x86_64 or arm64, glibc 2.28+ | No |
+| X11, or Wayland with XWayland | Electron is started with `--ozone-platform=x11` | No |
+| Node.js and npm | **Node 22.12 or newer** (Electron requires it) | Yes: downloads a private copy if yours is older or missing |
+| Python | 3.10 to 3.14, with `venv` (voice and vision libraries do not support newer yet) | Yes on apt and dnf; other distributions may need it by hand |
+| Electron system libraries | GTK 3, NSS, GBM, ALSA, AT-SPI, CUPS, XSS | Yes on apt, dnf, pacman, zypper (needs sudo) |
+| `curl`, `tar`, `xz` | | Yes on the same distributions |
+| Internet access | nodejs.org, registry.npmjs.org, github.com, pypi.org | No |
+| A language model server | llama.cpp, Ollama, LM Studio, or a hosted API | No |
+| About 2 GB of free disk | more for voice and vision models | No |
+
+Optional programs, installed on a best-effort basis: `ffmpeg` (audio and video attachments),
+`tesseract` (OCR), `pandoc` and `pdftotext` (document attachments), `xprop` (KDE blur), a word
+list in `/usr/share/dict` (mixed-language speech), and `llama-server` for camera vision
+(not installed by the script).
+
+Debian, Ubuntu and derivatives have had the most attention. The package lists for other
+distributions are untested. If your distribution is not listed, install the rows above by hand
+and run `./install.sh --no-system-packages`.
+
+### npm notes (the usual Electron failures)
+
+- **Do not use `sudo npm`** or run the installer with `sudo`. It leaves root-owned files in the
+  project and in `~/.npm`. To repair: `sudo chown -R "$USER" ~/.npm ~/.cache/electron .`
+- **Old distribution Node** (`apt install nodejs`) is usually too old for Electron. The installer
+  notices this and uses its own copy in `~/.local/share/aurora/node`; your system Node is untouched.
+- **`electron` installed but "Electron failed to install correctly"**: the program itself is a
+  separate download from GitHub. The installer fetches it explicitly. By hand:
+  `cd electron && node node_modules/electron/install.js`.
+- **Proxy or blocked GitHub**: set `HTTPS_PROXY` and `ELECTRON_GET_USE_PROXY=1`, or point
+  `ELECTRON_MIRROR` at a mirror, then run the installer again.
+- **`NODE_ENV=production`, `ignore-scripts=true`** in your shell or `.npmrc` break plain
+  `npm install` (no Vite, no build scripts). The installer overrides both.
+
+## Install
 
 ```bash
-cd frontend
-npm install
-
-cd ../electron
-npm install
-npm start
+git clone https://github.com/Kevinscki/aurora.git
+cd aurora
+./install.sh            # add --service to also start Aurora at login
+./run.sh
 ```
 
-`npm start` builds the frontend, starts the backend on
-`http://127.0.0.1:8765`, and opens the Electron window. See
-[`electron/README.md`](electron/README.md) for systemd autostart instructions.
+The installer creates a Python environment in `.venv`, installs the npm packages, downloads
+Electron, builds the interface, and copies `env.example` to `~/.config/aurora/env`. It is safe to
+run again, and running it again is the first thing to try when something is broken.
 
-The backend requires Python 3 with `fastapi`, `uvicorn`, and `httpx`. Voice
-input additionally requires `numpy` and `sherpa-onnx`. Voice output requires
-either the `piper-tts` Python package or a `piper` executable; set `PIPER_BIN`
-if that executable is not on `PATH`.
+| Option | Effect |
+| --- | --- |
+| `--service` | Start Aurora at login with a systemd user service |
+| `--minimal` | Skip the voice and vision Python packages |
+| `--no-system-packages` | Never use sudo or the package manager |
 
-## Start Aurora automatically at login
-
-On a Linux desktop using systemd, run the user-service installer from the
-repository root:
+## Start at login
 
 ```bash
-./electron/systemd/install.sh
+./install.sh --service
+systemctl --user status aurora.service
+journalctl --user -u aurora.service -f
+./electron/systemd/uninstall.sh          # remove it again
 ```
 
-The installer resolves the clone's actual location, installs the npm
-dependencies, builds the frontend, creates
-`~/.config/systemd/user/aurora.service`, and runs:
-
-```bash
-systemctl --user daemon-reload
-systemctl --user enable --now aurora.service
-```
-
-This is a per-user graphical service, so do not run the installer with `sudo`.
-Check it with `systemctl --user status aurora.service` and follow logs with
-`journalctl --user -u aurora.service -f`. Remove autostart with:
-
-```bash
-./electron/systemd/uninstall.sh
-```
+This needs a desktop that activates systemd's `graphical-session.target` (GNOME and KDE Plasma
+do). Some window managers do not; add `run.sh` to their autostart list instead.
 
 ## Configure a language model
 
@@ -129,92 +155,99 @@ configuration through environment variables instead:
 | `AURORA_MODEL` | Model ID | — |
 | `MODEL_NAME` | Fallback model ID | — |
 
-Saved UI settings take precedence after they have been written.
+Put these in `~/.config/aurora/env`. Saved UI settings take precedence after they have been written.
 
-## Text-to-speech (TTS)
+## Configuration
 
-Aurora uses **Piper ONNX voice models** locally. It does not currently call a
-cloud TTS endpoint.
+Settings live in two places, both outside the repository:
 
-Each voice needs two files in the model directory:
+- **In the app** (Settings and Controls): model server, API key, model, voice, behavior.
+- **`~/.config/aurora/env`**: paths and environment variables, read by Electron at startup. See
+  [`env.example`](env.example) for the full list. Restart Aurora after editing it. If you run the
+  backend by hand, load it first: `set -a; . ~/.config/aurora/env; set +a` (use full paths or
+  `$HOME` there, not `~`).
 
-```text
-voice-name.onnx
-voice-name.onnx.json
-```
+## Text-to-speech
 
-By default Aurora scans `/home/kelvin/projects/ai/model/`. Override that
-directory with `AURORA_MODELS`, or point directly to a voice with
-`TTS_MODEL_PATH`:
-
-```bash
-export AURORA_MODELS=/path/to/aurora-models
-export TTS_MODEL_PATH=/path/to/aurora-models/en_US-voice-medium.onnx
-```
-
-Restart Aurora after changing model environment variables. The **Voice** list
-in Settings shows every `.onnx` file that has a matching `.onnx.json` file.
-You can also enable or disable spoken replies and adjust speaking speed there.
-
-TTS model quality names such as `low`, `medium`, and `high` refer to Piper
-voice sizes. They are voice models, not language models.
-
-## Speech-to-text (STT)
-
-Aurora performs speech recognition locally with **sherpa-onnx**. Set
-`SHERPA_KIND` to one of the two supported model types.
-
-### Parakeet TDT (default)
+Aurora speaks with local **Piper** voices. A voice is two files in the models folder
+(`~/.local/share/aurora/models`, or `AURORA_MODELS`):
 
 ```bash
-export SHERPA_KIND=parakeet_tdt
-export PARAKEET_DIR=/path/to/parakeet
+mkdir -p ~/.local/share/aurora/models && cd ~/.local/share/aurora/models
+base=https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/lessac/medium
+curl -LO $base/en_US-lessac-medium.onnx
+curl -LO $base/en_US-lessac-medium.onnx.json
 ```
 
-The directory must contain:
+Restart Aurora and pick the voice in Settings. Check each voice's licence before using it.
 
-```text
-encoder.int8.onnx
-decoder.int8.onnx
-joiner.int8.onnx
-tokens.txt
-```
+## Speech-to-text
 
-### NeMo CTC
+Recognition is local, with **sherpa-onnx**. Live listening also needs the Silero VAD model:
 
 ```bash
-export SHERPA_KIND=nemo_ctc
-export SHERPA_MODEL=/path/to/sherpa/model.int8.onnx
-export SHERPA_TOKENS=/path/to/sherpa/tokens.txt
+cd ~/.local/share/aurora/models
+rel=https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models
+curl -LO $rel/silero_vad.onnx
+curl -L $rel/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8.tar.bz2 | tar -xj
+mv sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8 parakeet
 ```
 
-Both recognizers expect 16 kHz mono audio. `ASR_THREADS` controls recognition
-threads and defaults to `4`.
+- **Other folder**: set `PARAKEET_DIR` (must hold `encoder.int8.onnx`, `decoder.int8.onnx`,
+  `joiner.int8.onnx`, `tokens.txt`) and `VAD_MODEL`.
+- **NeMo CTC**: `SHERPA_KIND=nemo_ctc`, `SHERPA_MODEL`, `SHERPA_TOKENS`.
+- **Whisper modes** (Swahili, mixed, multilingual): one sherpa-onnx int8 Whisper model per folder,
+  in `stt/swahili`, `stt/swanglish` and `stt/multilingual` under the models folder (or
+  `WHISPER_STT_DIR`), each with `encoder.int8.onnx`, `decoder.int8.onnx`, `tokens.txt`.
 
-Live listening also requires a **Silero VAD** ONNX model. By default Aurora
-looks for `silero_vad.onnx` inside `AURORA_MODELS`; override it with:
+Missing models only disable the matching controls; Aurora still starts.
 
-```bash
-export VAD_MODEL=/path/to/silero_vad.onnx
+## Camera and vision (optional)
+
+The backend starts a local vision service (`vision/`, port 8791). Describing images needs
+llama.cpp's `llama-server` (on `PATH`, or `LLAMA_SERVER`) and an image model: a folder holding one
+model `.gguf` and its `mmproj*.gguf`, under `~/.local/share/aurora/models/vision/<name>/`
+(or `VISION_MODELS_DIR`). Small models such as LFM2-VL-450M work on a CPU. To use a server you
+already run, set `VLM_URL` and `VLM_MODEL`.
+
+Face recognition is off by default. To enable it, put a model in Immich's layout in
+`<vision models>/onnx/<name>/{detection,recognition}/model.onnx` and pick it in Settings. Check the
+model's licence (buffalo_l is non-commercial). See [docs/faces.md](docs/faces.md).
+
+## Tools (MCP)
+
+No tool servers are configured. Add them in the Tools tab, or in `~/.config/aurora/mcp.json`:
+
+```json
+{
+  "mcpServers": {
+    "vision": { "url": "http://127.0.0.1:8791/mcp" },
+    "media": { "command": "/path/to/aurora/.venv/bin/python", "args": ["/path/to/aurora/media_mcp.py"] }
+  }
+}
 ```
 
-The VAD model detects when speech ends; it does not transcribe speech. In
-Settings, **Live listening pause before send** controls how much silence ends
-an utterance, and **Maximum continuous live utterance** limits its length.
+`vision` gives the model the camera, image and OCR tools. `media` (`media_mcp.py`) adds
+transcription and video frames; it needs the voice and vision packages and `ffmpeg`. Only add
+servers you trust: with auto-run on, their tools run without asking.
 
-If an STT dependency or model file is missing, Aurora still starts and shows
-the microphone controls as unavailable with the relevant error.
-
-## Configuration files
-
-Aurora keeps local state outside the repository:
+## Files Aurora writes
 
 | Path | Contents |
 | --- | --- |
-| `~/.config/aurora/settings.json` | Model, voice, and behavior settings |
+| `~/.config/aurora/env` | Local paths and environment variables |
+| `~/.config/aurora/settings.json` | Model, keys (mode 0600), voice, behavior |
 | `~/.config/aurora/mcp.json` | MCP server definitions |
 | `~/.config/aurora/skills.json` | Saved prompt skills |
-| `~/.local/share/aurora/history.db` | Conversation history and memory |
+| `~/.local/share/aurora/` | History, memories, faces, models, logs |
+
+## Troubleshooting
+
+- **Window stays empty or "backend did not start"**: run `./run.sh` in a terminal and read the
+  Python error. Running `./install.sh` again repairs the environment.
+- **Black box around the window**: your compositor does not support transparency; raise
+  Controls → Window transparency to 100%.
+- **Logs**: `journalctl --user -u aurora.service` and `~/.local/share/aurora/vision.log`.
 
 ## Common connection errors
 

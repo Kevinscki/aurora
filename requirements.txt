@@ -1,0 +1,6 @@
+# Core backend (required). Python 3.10 or newer.
+fastapi
+uvicorn
+websockets
+httpx
+pydantic

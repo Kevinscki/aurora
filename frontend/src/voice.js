@@ -56,7 +56,7 @@ class Downsampler {
   }
 }
 
-export async function openMic(onPcm) {
+export async function openMic(onPcm, onDead) {
   if (!navigator.mediaDevices?.getUserMedia) {
     throw new Error("Microphone capture is not supported by this browser");
   }
@@ -81,7 +81,14 @@ export async function openMic(onPcm) {
     src = ctx.createMediaStreamSource(stream);
     node = new AudioWorkletNode(ctx, "pcm");
     const down = new Downsampler(ctx.sampleRate);
-    node.port.onmessage = (e) => onPcm(down.push(e.data));
+    // A microphone can stop delivering audio without any error (device switch, sleep), which used to
+    // leave the UI on "Listening" for good.
+    let last = Date.now();
+    node.port.onmessage = (e) => { last = Date.now(); onPcm(down.push(e.data)); };
+    const watchdog = setInterval(() => {
+      if (ctx.state === "suspended") ctx.resume();
+      if (Date.now() - last > 5000) { clearInterval(watchdog); onDead?.(); }
+    }, 1000);
     // Input-only worklets can be suspended by Chromium unless they lead to an
     // audible destination. Keep it alive through a muted gain node.
     keepAlive = ctx.createGain();
@@ -91,6 +98,7 @@ export async function openMic(onPcm) {
     keepAlive.connect(ctx.destination);
     return {
       stop() {
+        clearInterval(watchdog);
         stream.getTracks().forEach((t) => t.stop());
         try { node.disconnect(); src.disconnect(); keepAlive.disconnect(); ctx.close(); } catch {}
       },
@@ -121,6 +129,7 @@ export function useVoiceInput({ send, gate, setDraft, onError, unlock }) {
   const [live, setLive] = useState(false);
   const [recording, setRecording] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
+  const [hearing, setHearing] = useState(false); // the voice detector currently hears speech
   const liveRef = useRef(null);
   const recRef = useRef(null);
   const gateRef = useRef(gate); gateRef.current = gate; // mic is ignored while Aurora talks or thinks
@@ -136,6 +145,8 @@ export function useVoiceInput({ send, gate, setDraft, onError, unlock }) {
       try { current.ws.close(); } catch {}
     }
     setLive(false);
+    setTranscribing(false);
+    setHearing(false);
     if (clearDraft) setDraft("");
   };
   useEffect(() => () => { stopLive(); recRef.current?.mic.stop(); }, []);
@@ -152,7 +163,15 @@ export function useVoiceInput({ send, gate, setDraft, onError, unlock }) {
         try { m = JSON.parse(e.data); }
         catch { onError("Speech service sent an invalid response"); stopLive(); return; }
         if (m.type === "partial") setDraft(m.text);
-        else if (m.type === "final" && !gateRef.current) { setDraft(""); sendRef.current(m.text); }
+        else if (m.type === "transcribing") setTranscribing(m.active);
+        else if (m.type === "speech") setHearing(m.active);
+        else if (m.type === "notice") onError(m.text);
+        else if (m.type === "final") {
+          // Never lose recognized speech: if Aurora is busy, or the turn is refused (an attachment
+          // still uploading), leave the words in the input box.
+          if (!gateRef.current && sendRef.current(m.text)) setDraft("");
+          else setDraft(m.text);
+        }
         else if (m.type === "error") { onError(m.text || "Speech recognition is not ready"); stopLive(); }
       };
       ws.onclose = () => {
@@ -166,7 +185,9 @@ export function useVoiceInput({ send, gate, setDraft, onError, unlock }) {
         ws.onopen = () => { clearTimeout(timeout); resolve(); };
         ws.onerror = () => { clearTimeout(timeout); reject(new Error("Speech service unavailable")); };
       });
-      const mic = await openMic((pcm) => { if (!gateRef.current && ws.readyState === 1) ws.send(pcm.buffer); });
+      const mic = await openMic(
+        (pcm) => { if (!gateRef.current && ws.readyState === 1) ws.send(pcm.buffer); },
+        () => { stopLive(); onError("The microphone stopped sending audio. Turn Live on again."); });
       if (ws.readyState !== WebSocket.OPEN) { mic.stop(); throw new Error("Speech service disconnected"); }
       liveRef.current = { ws, mic };
       setLive(true);
@@ -193,7 +214,7 @@ export function useVoiceInput({ send, gate, setDraft, onError, unlock }) {
         const r = await fetch("/speech/transcribe", { method: "POST", body: fd });
         if (!r.ok) {
           const body = await r.json().catch(() => ({}));
-          throw new Error(body.detail || "Transcription failed");
+          throw new Error(body.detail || `Transcription failed (server answered ${r.status})`);
         }
         const d = await r.json();
         d.text ? setDraft(d.text) : onError("Didn't catch that");
@@ -215,5 +236,5 @@ export function useVoiceInput({ send, gate, setDraft, onError, unlock }) {
     }
   };
 
-  return { live, recording, transcribing, toggleLive, toggleRecord };
+  return { live, recording, transcribing, hearing, toggleLive, toggleRecord };
 }

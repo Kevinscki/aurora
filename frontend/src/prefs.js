@@ -9,6 +9,16 @@ export const setJumpToConsole = (on) => {
   try { localStorage.setItem(JUMP_KEY, on ? "1" : "0"); } catch {}
 };
 
+// Expand the island by itself when a command runs, needs review, or a voice message is sent.
+// Off by default: it can cover what the user is working on. Typed messages always expand.
+const EXPAND_KEY = "aurora.autoExpand";
+export const autoExpand = () => {
+  try { return localStorage.getItem(EXPAND_KEY) === "1"; } catch { return false; }
+};
+export const setAutoExpand = (on) => {
+  try { localStorage.setItem(EXPAND_KEY, on ? "1" : "0"); } catch {}
+};
+
 // Island opacity (0.4 = very see-through ... 1 = solid). Drives --alpha in styles.css.
 const OPACITY_KEY = "aurora.opacity";
 export const MIN_OPACITY = 0.4;

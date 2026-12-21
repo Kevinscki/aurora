@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./useAurora";
-import { DEFAULT_OPACITY, MIN_OPACITY, applyOpacity, getOpacity, jumpToConsole, saveOpacity, setJumpToConsole } from "./prefs";
+import { DEFAULT_OPACITY, MIN_OPACITY, applyOpacity, autoExpand, getOpacity, jumpToConsole, saveOpacity, setAutoExpand, setJumpToConsole } from "./prefs";
 
 /* Quick controls: auto-run switches and sampling. The state lives in App (one copy) so the bar's Auto
    button and the Controls tab always agree. Every change is saved to the backend straight away. */
@@ -47,6 +47,7 @@ function Slider({ label, hint, k, min, max, step, c, set }) {
 
 export function Controls({ c, set }) {
   const [jump, setJump] = useState(jumpToConsole);
+  const [expand, setExpand] = useState(autoExpand);
   const [opacity, setOpacityState] = useState(getOpacity);
   const changeOpacity = (v) => { setOpacityState(v); applyOpacity(v); saveOpacity(v); };
   if (!c) return <div className="empty">Loading controls…</div>;
@@ -82,6 +83,10 @@ export function Controls({ c, set }) {
           setJumpToConsole(e.target.checked);
         }} />
         Switch to the Console tab when something runs (also in auto mode)
+      </label>
+      <label className="check">
+        <input type="checkbox" checked={expand} onChange={(e) => { setExpand(e.target.checked); setAutoExpand(e.target.checked); }} />
+        Open Aurora by itself when something runs, needs review, or a voice message is sent
       </label>
       {c.auto_exec && !c.auto_safe_only && (
         <p className="meta bad">Nothing is held back: dangerous-looking Bash/Python will run immediately. MCP tools always auto-run when Tools is enabled.</p>

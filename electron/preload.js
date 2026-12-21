@@ -1,4 +1,4 @@
-const { contextBridge, ipcRenderer } = require("electron");
+const { contextBridge, ipcRenderer, webUtils } = require("electron");
 
 contextBridge.exposeInMainWorld("aurora", {
   // window size in CSS pixels (the renderer already includes the shadow margin)
@@ -11,6 +11,12 @@ contextBridge.exposeInMainWorld("aurora", {
   },
   // { width, height } of the screen's work area
   workArea: () => ipcRenderer.invoke("aurora:workarea"),
+  // absolute path of a picked or dropped File ("" if it has none); File.path no longer exists in Electron
+  filePath: (file) => {
+    try { return webUtils.getPathForFile(file) || ""; } catch { return ""; }
+  },
+  // put text on the system clipboard
+  copy: (text) => ipcRenderer.invoke("aurora:copy", text),
   // hide the window to the system tray
   minimize: () => ipcRenderer.send("aurora:minimize"),
   // called when the window is brought back from the tray; returns an unsubscribe function

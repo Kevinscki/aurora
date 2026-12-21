@@ -3,11 +3,11 @@
 Description=Aurora desktop assistant
 After=graphical-session.target
 PartOf=graphical-session.target
-ConditionPathExists="@ELECTRON_BIN@"
+ConditionPathExists=@ELECTRON_BIN@
 
 [Service]
 Type=simple
-WorkingDirectory="@ELECTRON_DIR@"
+WorkingDirectory=@ELECTRON_DIR@
 ExecStart="@ELECTRON_BIN@" "." "--no-sandbox" "--ozone-platform=x11"
 Restart=on-failure
 RestartSec=3

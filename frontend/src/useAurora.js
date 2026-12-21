@@ -1,3 +1,4 @@
+import { copyText } from "./copy";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Player } from "./voice";
 import { jumpToConsole } from "./prefs";
@@ -9,7 +10,23 @@ const post = (url, body) =>
 const put = (url, body) =>
   j(url, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 const del = (url) => j(url, { method: "DELETE" });
-export const api = { get: j, post, put, del };
+const patch = (url, body) =>
+  j(url, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+const uploadAttachment = async (file, kind = "file") => {
+  const query = new URLSearchParams({ filename: file.name, kind });
+  const response = await fetch(`/attachments?${query}`, {
+    method: "POST",
+    headers: { "Content-Type": file.type || "application/octet-stream" },
+    body: file,
+  });
+  if (!response.ok) {
+    let message = `Could not attach ${file.name}`;
+    try { message = (await response.json()).detail || message; } catch {}
+    throw new Error(message);
+  }
+  return response.json();
+};
+export const api = { get: j, post, put, del, patch, uploadAttachment };
 
 export function useAurora() {
   const [connected, setConnected] = useState(false);
@@ -52,6 +69,12 @@ export function useAurora() {
           if (m.auto) setStatus("Working");
           if (!m.auto || jumpToConsole()) setReviewTick((t) => t + 1); // open the Console (Controls: can be turned off for auto-runs)
           break;
+        case "video_attached":
+          setMessages((ms) => {
+            const i = ms.map((x) => x.role).lastIndexOf("user");
+            return i < 0 ? ms : ms.map((x, j) => (j === i ? { ...x, content: x.content + m.text } : x));
+          });
+          break;
         case "run_result":
           setRuns((r) => ({ ...r, [m.run.id]: m.run }));
           break;
@@ -82,7 +105,7 @@ export function useAurora() {
       const s = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws/aurora`);
       ws.current = s;
       s.binaryType = "arraybuffer";
-      s.onopen = () => { retry = 0; j("/voice/status").then(setVoice).catch(() => {}); setConnected(true); setError(null); setStatus((x) => (x === "Error" ? "Idle" : x)); };
+      s.onopen = () => { retry = 0; j("/runs").then((d) => setRuns((r) => ({ ...Object.fromEntries(d.runs.map((x) => [x.id, x])), ...r }))).catch(() => {}); j("/voice/status").then(setVoice).catch(() => {}); setConnected(true); setError(null); setStatus((x) => (x === "Error" ? "Idle" : x)); };
       s.onerror = () => setConnected(false);
       s.onclose = () => {
         setConnected(false);
@@ -141,19 +164,21 @@ export function useAurora() {
   }, []);
 
   const runAction = useCallback(async (id, action, comment = "") => {
+    let resumed = false; // the backend started the model's next reply: it sets the status itself
     if (action === "y") {
       setRuns((r) => ({ ...r, [id]: { ...r[id], status: "running" } }));
       setStatus("Working");
     }
     try {
       const res = await post(`/run/${id}/action`, { action, comment });
-      if (action === "c") { navigator.clipboard?.writeText(res.code); return res; }
+      if (action === "c") { await copyText(res.code); return res; }
       setRuns((r) => ({ ...r, [id]: res }));
+      resumed = !!res.resumed;
       return res;
     } catch {
       setError("Could not reach Aurora backend");
     } finally {
-      if (action === "y") setStatus("Idle");
+      if (action === "y" && !resumed) setStatus("Idle");
     }
   }, []);
 
@@ -163,15 +188,18 @@ export function useAurora() {
     return res;
   }, []);
 
-  const newChat = useCallback(() => { setMessages([]); setConvId(null); setCtxStart(null); setRuns({}); }, []);
+  // The Console is not part of a chat: a new chat or another conversation keeps what ran (and what waits for review).
+  const loadRuns = useCallback(() => j("/runs").then((d) =>
+    setRuns((r) => ({ ...Object.fromEntries(d.runs.map((x) => [x.id, x])), ...r }))).catch(() => {}), []);
+  const newChat = useCallback(() => { setMessages([]); setConvId(null); setCtxStart(null); }, []);
   const history = useCallback((q = "") => j(`/history?q=${encodeURIComponent(q)}`), []);
   const openConv = useCallback(async (id) => {
     const d = await j(`/history/${id}`);
     setMessages(d.messages.map(({ role, content }) => ({ role, content })));
     setConvId(id);
     setCtxStart(d.context_starts_at);
-    setRuns({});
-  }, []);
+    loadRuns();
+  }, [loadRuns]);
   const deleteConv = useCallback(async (id) => {
     await fetch(`/history/${id}`, { method: "DELETE" });
     if (convRef.current === id) newChat();

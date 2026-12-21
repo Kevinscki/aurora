@@ -21,6 +21,8 @@ import shutil
 import subprocess
 import threading
 
+import langfix
+
 log = logging.getLogger("aurora.tts")
 
 # ---- Config (pauses are seconds of silence appended after a chunk) ----
@@ -101,9 +103,10 @@ class PiperEngine:
     def __init__(self, model_path, length_scale=SPEED_RATIO, piper_bin=None):
         self.model_path = str(model_path)
         self.length_scale = float(length_scale)
+        self.crosslang = "table"  # how non-English words are pronounced, see langfix.METHODS
         self.sample_rate = _read_rate(self.model_path)
         self.piper_bin = (piper_bin or os.getenv("PIPER_BIN") or shutil.which("piper")
-                          or "/home/kelvin/.local/bin/piper")
+                          or os.path.expanduser("~/.local/bin/piper"))
         self.voice = None
         self.proc = None
         self.lock = threading.Lock()
@@ -126,6 +129,7 @@ class PiperEngine:
 
     def _synth_inproc(self, text):
         v = self.voice
+        text = langfix.apply(text, getattr(v.config, "espeak_voice", ""), self.crosslang)
         if hasattr(v, "synthesize_stream_raw"):            # piper-tts 1.2.x
             return b"".join(v.synthesize_stream_raw(text, length_scale=self.length_scale))
         from piper import SynthesisConfig                  # piper-tts 1.3+
@@ -163,6 +167,13 @@ class WordStreamingVoice:
     def start(self):
         self.thread = threading.Thread(target=self._worker, daemon=True)
         self.thread.start()
+
+    def say(self, sentence):
+        """Speak a sentence of Aurora's own, after whatever text is still buffered."""
+        if not self.cancelled.is_set():
+            self._flush_buffer(force=True)
+            self.emitted += 1
+            self.q.put(sentence)
 
     def close(self):
         """No more text is coming: speak what is left, then let the worker finish by itself."""

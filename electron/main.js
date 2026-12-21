@@ -1,7 +1,26 @@
-const { app, BrowserWindow, Menu, Tray, nativeImage, ipcMain, screen, session, shell } = require("electron");
+const { app, BrowserWindow, Menu, Tray, clipboard, nativeImage, ipcMain, screen, session, shell } = require("electron");
 const { spawn } = require("child_process");
 const fs = require("fs");
 const path = require("path");
+const os = require("os");
+
+// Local configuration, outside the repository: KEY=VALUE lines in ~/.config/aurora/env.
+// Variables already set in the environment win. The backend and its services inherit them.
+(function loadEnvFile() {
+  const file = process.env.AURORA_ENV_FILE || path.join(os.homedir(), ".config", "aurora", "env");
+  let text;
+  try {
+    text = fs.readFileSync(file, "utf8");
+  } catch {
+    return;
+  }
+  for (const line of text.split(/\r?\n/)) {
+    const match = /^\s*(?:export\s+)?([A-Za-z_]\w*)\s*=\s*(.*?)\s*$/.exec(line);
+    if (!match || process.env[match[1]] !== undefined) continue;
+    const value = match[2].replace(/^(["'])(.*)\1$/, "$2");
+    process.env[match[1]] = value.replace(/^(~|\$HOME)(?=\/|$)/, os.homedir());
+  }
+})();
 
 // Force Electron through X11/XWayland under KDE Wayland.
 app.commandLine.appendSwitch("ozone-platform", "x11");
@@ -143,20 +162,24 @@ async function backendUp() {
 async function ensureBackend() {
   if (await backendUp()) return;
 
-  const configured = process.env.AURORA_UVICORN || "/home/kelvin/.envi/bin/uvicorn";
-  const hasUvicorn = fs.existsSync(configured);
-  const command = hasUvicorn ? configured : (process.env.AURORA_PYTHON || "python3");
-  const args = hasUvicorn
-    ? ["backend:app", "--host", "127.0.0.1", "--port", PORT]
-    : ["-m", "uvicorn", "backend:app", "--host", "127.0.0.1", "--port", PORT];
+  // AURORA_UVICORN, else AURORA_PYTHON, else the .venv made by install.sh, else python3
+  const uvicorn = process.env.AURORA_UVICORN;
+  const hasUvicorn = Boolean(uvicorn) && fs.existsSync(uvicorn);
+  const venvPython = path.join(ROOT, ".venv", "bin", "python");
+  const python = process.env.AURORA_PYTHON || (fs.existsSync(venvPython) ? venvPython : "python3");
+  const command = hasUvicorn ? uvicorn : python;
+  const serve = ["backend:app", "--host", "127.0.0.1", "--port", PORT];
+  const args = hasUvicorn ? serve : ["-m", "uvicorn", ...serve];
+  const bin = path.isAbsolute(command) ? path.dirname(command) : "";
+  const inVenv = bin && fs.existsSync(path.join(bin, "..", "pyvenv.cfg"));
   console.log(`[aurora] starting backend with ${command} ${args.join(" ")}`);
   backend = spawn(
     command,
     args,
     {
       cwd: ROOT,
-      env: hasUvicorn
-        ? { ...process.env, VIRTUAL_ENV: path.dirname(path.dirname(command)), PATH: path.dirname(command) + path.delimiter + (process.env.PATH || "") }
+      env: inVenv
+        ? { ...process.env, VIRTUAL_ENV: path.dirname(bin), PATH: bin + path.delimiter + (process.env.PATH || "") }
         : process.env,
       stdio: "inherit"
     }
@@ -302,7 +325,14 @@ function createWindow() {
   });
 
   win.webContents.on("context-menu", (_e, params) => {
-    if (params.isEditable || params.selectionText) return;
+    // Electron shows no menu by default: offer the usual edit actions on selected text and in inputs
+    if (params.isEditable || params.selectionText) {
+      const items = params.isEditable
+        ? [{ role: "cut" }, { role: "copy" }, { role: "paste" }, { type: "separator" }, { role: "selectAll" }]
+        : [{ role: "copy" }, { role: "selectAll" }];
+      Menu.buildFromTemplate(items).popup();
+      return;
+    }
 
     Menu.buildFromTemplate([
       {
@@ -322,6 +352,9 @@ function createWindow() {
     win = null;
   });
 }
+
+// Copy buttons: the system clipboard directly (navigator.clipboard can fail silently in the window).
+ipcMain.handle("aurora:copy", (_e, text) => { clipboard.writeText(String(text ?? "")); return true; });
 
 // "Minimize" button in the island: hide to the tray.
 ipcMain.on("aurora:minimize", () => {

@@ -27,3 +27,6 @@ ai_reports/
 Thumbs.db
 .idea/
 .vscode/
+
+# Personal working notes
+FINDINGS.md

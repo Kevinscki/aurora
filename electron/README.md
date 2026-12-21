@@ -1,6 +1,6 @@
 # Aurora desktop
 
-From this directory, start the complete desktop app with:
+After running `./install.sh` in the repository root, from this directory start the complete desktop app with:
 
 ```bash
 npm start
@@ -10,9 +10,9 @@ The startup command builds the React interface, starts the FastAPI backend when 
 
 ## Start automatically with systemd
 
-Aurora includes a portable installer for a **user service**. It installs the
-dependencies, builds the production frontend, generates a service containing
-the current clone's absolute path, and enables it for the graphical login
+Aurora includes a portable installer for a **user service**. It runs the
+top-level `install.sh`, generates a service containing the current clone's
+absolute path, and enables it for the graphical login
 session. Do not use `sudo`:
 
 ```bash
@@ -51,7 +51,7 @@ To disable startup and remove the generated unit:
 ```
 
 Use `./systemd/install.sh --no-install` to regenerate the service without
-running `npm ci` or rebuilding. Use `--dry-run` to inspect the generated unit
+installing or rebuilding. Use `--dry-run` to inspect the generated unit
 without changing systemd.
 
 ## Live speech
@@ -60,4 +60,4 @@ Live listening waits 2.5 seconds of silence before sending an utterance, allowin
 
 When **Let Aurora save new reusable skills it learns** is enabled, Aurora may persist a new, validated prompt skill if none with the same name exists. Learned skills appear in the Skills tab and remain editable or removable. They are instructions, not automatically installed executable code.
 
-If the standard virtual environment is unavailable, Electron falls back to `python3 -m uvicorn`. Set `AURORA_UVICORN` or `AURORA_PYTHON` to override that choice.
+Electron starts the backend with the repository's `.venv` (made by `install.sh`), else `python3`. Set `AURORA_PYTHON` or `AURORA_UVICORN` to override that choice.

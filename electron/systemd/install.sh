@@ -13,7 +13,7 @@ dry_run=0
 
 usage() {
   echo "Usage: $0 [--no-install] [--dry-run]"
-  echo "  --no-install  Do not run npm ci or build the frontend."
+  echo "  --no-install  Only write and enable the service (run ./install.sh first)."
   echo "  --dry-run     Print the generated unit without installing it."
 }
 
@@ -27,25 +27,22 @@ while (($#)); do
   shift
 done
 
-for command in npm systemctl sed install mktemp; do
+# A full install goes through the top-level installer, which also sets up Node and Python.
+if ((skip_install == 0)); then
+  exec "$project_root/install.sh" --service
+fi
+
+for command in systemctl sed install mktemp mv; do
+  ((dry_run)) && break
   if ! command -v "$command" >/dev/null 2>&1; then
     echo "Required command not found: $command" >&2
     exit 1
   fi
 done
 
-if ((skip_install == 0)); then
-  echo "Installing frontend dependencies..."
-  npm --prefix "$project_root/frontend" ci
-  echo "Installing Electron dependencies..."
-  npm --prefix "$electron_dir" ci
-  echo "Building the production frontend..."
-  npm --prefix "$project_root/frontend" run build
-fi
-
-if [[ ! -x "$electron_bin" ]]; then
+if ((dry_run == 0)) && [[ ! -x "$electron_bin" ]]; then
   echo "Electron is not installed at: $electron_bin" >&2
-  echo "Run this installer without --no-install first." >&2
+  echo "Run ./install.sh from the repository root first." >&2
   exit 1
 fi
 
@@ -72,9 +69,14 @@ if ((dry_run == 1)); then
 fi
 
 tmp_unit=$(mktemp)
-trap 'rm -f "$tmp_unit"' EXIT
+tmp_dest="$unit_file.tmp.$$"
+trap 'rm -f "$tmp_unit" "$tmp_dest"' EXIT
 render_unit >"$tmp_unit"
-install -Dm0644 "$tmp_unit" "$unit_file"
+# Install beside the destination and rename it into place. A direct `install`
+# follows legacy symlinks, which can leave aurora.service pointing at an old
+# checkout instead of replacing it with this generated unit.
+install -Dm0644 "$tmp_unit" "$tmp_dest"
+mv -fT "$tmp_dest" "$unit_file"
 
 systemctl --user daemon-reload
 systemctl --user enable --now aurora.service

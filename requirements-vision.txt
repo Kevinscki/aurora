@@ -1,0 +1,5 @@
+# Camera, image tools and face recognition (optional); mcp is also used by media_mcp.py
+numpy
+opencv-python-headless
+mcp>=2
+onnxruntime
